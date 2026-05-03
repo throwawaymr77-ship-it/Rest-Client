@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src *;">
+    <title>RestClient Desktop</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="app-container">
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <h2>RestClient</h2>
+            </div>
+            <div class="sidebar-tabs">
+                <button class="sidebar-tab active" data-tab="collections">Collections</button>
+                <button class="sidebar-tab" data-tab="history">History</button>
+                <button class="sidebar-tab" data-tab="oauth">OAuth</button>
+            </div>
+            <div class="sidebar-content">
+                <div id="collections-panel" class="sidebar-panel active">
+                    <div class="sidebar-actions">
+                        <button class="btn-icon" id="new-collection-btn" title="New Collection">
+                            <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+                        </button>
+                    </div>
+                    <div class="collections-tree" id="collections-tree"></div>
+                </div>
+                <div id="history-panel" class="sidebar-panel">
+                    <div class="history-filters">
+                        <input type="text" id="history-search" placeholder="Search history..." class="input-small">
+                    </div>
+                    <div class="history-list" id="history-list"></div>
+                </div>
+                <div id="oauth-panel" class="sidebar-panel">
+                    <div class="oauth-section">
+                        <h3>Keycloak</h3>
+                        <button class="btn btn-small" id="add-keycloak-btn">Configure Keycloak</button>
+                        <div id="keycloak-configs"></div>
+                    </div>
+                    <div class="oauth-section">
+                        <h3>EntraID / ADFS</h3>
+                        <button class="btn btn-small" id="add-entraid-btn">Configure EntraID</button>
+                        <div id="entraid-configs"></div>
+                    </div>
+                </div>
+            </div>
+        </aside>
+        <main class="main-content">
+            <div class="toolbar">
+                <div class="request-bar">
+                    <select id="method-select" class="method-select">
+                        <option value="GET">GET</option>
+                        <option value="POST">POST</option>
+                        <option value="PUT">PUT</option>
+                        <option value="DELETE">DELETE</option>
+                        <option value="PATCH">PATCH</option>
+                        <option value="HEAD">HEAD</option>
+                        <option value="OPTIONS">OPTIONS</option>
+                    </select>
+                    <input type="text" id="url-input" class="url-input" placeholder="Enter request URL">
+                    <button id="send-btn" class="btn btn-primary">Send</button>
+                </div>
+            </div>
+            <div class="request-panel">
+                <div class="tabs">
+                    <button class="tab active" data-panel="params">Params</button>
+                    <button class="tab" data-panel="headers">Headers</button>
+                    <button class="tab" data-panel="body">Body</button>
+                    <button class="tab" data-panel="auth">Auth</button>
+                    <button class="tab" data-panel="pre-request">Pre-request</button>
+                    <button class="tab" data-panel="tests">Tests</button>
+                </div>
+                <div class="tab-content">
+                    <div id="params-panel" class="tab-panel active">
+                        <div class="kv-editor" id="params-editor"></div>
+                        <button class="btn btn-small add-row-btn" data-editor="params">+ Add Parameter</button>
+                    </div>
+                    <div id="headers-panel" class="tab-panel">
+                        <div class="kv-editor" id="headers-editor"></div>
+                        <button class="btn btn-small add-row-btn" data-editor="headers">+ Add Header</button>
+                    </div>
+                    <div id="body-panel" class="tab-panel">
+                        <div class="body-type-selector">
+                            <label><input type="radio" name="body-type" value="none" checked> None</label>
+                            <label><input type="radio" name="body-type" value="json"> JSON</label>
+                            <label><input type="radio" name="body-type" value="form-data"> Form Data</label>
+                            <label><input type="radio" name="body-type" value="x-www-form-urlencoded"> URL Encoded</label>
+                            <label><input type="radio" name="body-type" value="raw"> Raw</label>
+                            <label><input type="radio" name="body-type" value="binary"> Binary</label>
+                        </div>
+                        <div class="body-editor-container">
+                            <textarea id="body-editor" class="body-editor" placeholder="Request body"></textarea>
+                        </div>
+                    </div>
+                    <div id="auth-panel" class="tab-panel">
+                        <div class="auth-type-selector">
+                            <select id="auth-type-select">
+                                <option value="none">No Auth</option>
+                                <option value="bearer">Bearer Token</option>
+                                <option value="basic">Basic Auth</option>
+                                <option value="apikey">API Key</option>
+                                <option value="oauth2">OAuth 2.0</option>
+                            </select>
+                        </div>
+                        <div id="auth-config-container"></div>
+                    </div>
+                    <div id="pre-request-panel" class="tab-panel">
+                        <textarea id="pre-request-editor" class="script-editor" placeholder="// Pre-request script JavaScript code"></textarea>
+                    </div>
+                    <div id="tests-panel" class="tab-panel">
+                        <textarea id="tests-editor" class="script-editor" placeholder="// Test script JavaScript code"></textarea>
+                    </div>
+                </div>
+            </div>
+            <div class="response-panel">
+                <div class="response-tabs">
+                    <button class="tab active" data-panel="response-body">Body</button>
+                    <button class="tab" data-panel="response-headers">Headers</button>
+                    <button class="tab" data-panel="response-cookies">Cookies</button>
+                </div>
+                <div class="response-info">
+                    <span id="response-status" class="response-status"></span>
+                    <span id="response-time" class="response-time"></span>
+                    <span id="response-size" class="response-size"></span>
+                </div>
+                <div class="response-content">
+                    <div id="response-body-panel" class="response-panel-content active">
+                        <div class="response-toolbar">
+                            <button class="btn-icon" id="format-json-btn" title="Format JSON">
+                                <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M3 21h18v-2H3v2zm0-4h18v-2H3v2zm0-4h18v-2H3v2zm0-4h18V7H3v2zm0-6v2h18V3H3z"/></svg>
+                            </button>
+                            <button class="btn-icon" id="copy-response-btn" title="Copy Response">
+                                <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
+                            </button>
+                        </div>
+                        <pre id="response-body" class="response-body"><span class="placeholder">Send a request to see the response</span></pre>
+                    </div>
+                    <div id="response-headers-panel" class="response-panel-content">
+                        <pre id="response-headers" class="response-body"></pre>
+                    </div>
+                    <div id="response-cookies-panel" class="response-panel-content">
+                        <pre id="response-cookies" class="response-body"></pre>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <div id="modals-container"></div>
+
+    <script src="renderer.js"></script>
+</body>
+</html>
