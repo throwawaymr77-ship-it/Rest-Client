@@ -1,17 +1,18 @@
-const Database = require('better-sqlite3');
+const initSqlJs = require('sql.js');
 const path = require('path');
-const { app } = require('electron');
 const fs = require('fs');
+const { app } = require('electron');
 const logger = require('./logger');
 
 let db = null;
+let SQL = null;
 
 function getDbPath() {
     const userDataPath = app.getPath('userData');
     return path.join(userDataPath, 'restclient.db');
 }
 
-function initialize() {
+async function initialize() {
     const dbPath = getDbPath();
     const dbDir = path.dirname(dbPath);
     
@@ -19,31 +20,56 @@ function initialize() {
         fs.mkdirSync(dbDir, { recursive: true });
     }
     
-    db = new Database(dbPath);
-    db.pragma('journal_mode = WAL');
+    const wasmPath = app.isPackaged 
+        ? path.join(process.resourcesPath, 'sql-wasm.wasm')
+        : path.join(__dirname, '../../node_modules/sql.js/dist/sql-wasm.wasm');
+    
+    SQL = await initSqlJs({
+        locateFile: () => wasmPath
+    });
+    
+    if (fs.existsSync(dbPath)) {
+        const fileBuffer = fs.readFileSync(dbPath);
+        db = new SQL.Database(fileBuffer);
+    } else {
+        db = new SQL.Database();
+    }
     
     createTables();
+    saveDatabase();
     logger.info('Database initialized at:', dbPath);
 }
 
+function saveDatabase() {
+    if (db) {
+        const data = db.export();
+        const buffer = Buffer.from(data);
+        fs.writeFileSync(getDbPath(), buffer);
+    }
+}
+
 function createTables() {
-    db.exec(`
+    db.run(`
         CREATE TABLE IF NOT EXISTS collections (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
             description TEXT,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        );
-
+        )
+    `);
+    
+    db.run(`
         CREATE TABLE IF NOT EXISTS folders (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             collection_id INTEGER REFERENCES collections(id) ON DELETE CASCADE,
             name TEXT NOT NULL,
             parent_folder_id INTEGER REFERENCES folders(id) ON DELETE CASCADE,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        );
-
+        )
+    `);
+    
+    db.run(`
         CREATE TABLE IF NOT EXISTS requests (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             collection_id INTEGER REFERENCES collections(id) ON DELETE CASCADE,
@@ -60,8 +86,10 @@ function createTables() {
             auth_config TEXT DEFAULT '{}',
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        );
-
+        )
+    `);
+    
+    db.run(`
         CREATE TABLE IF NOT EXISTS history (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             method TEXT NOT NULL,
@@ -73,8 +101,10 @@ function createTables() {
             response_body TEXT DEFAULT '',
             response_time INTEGER DEFAULT 0,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        );
-
+        )
+    `);
+    
+    db.run(`
         CREATE TABLE IF NOT EXISTS oauth_configs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
@@ -82,49 +112,80 @@ function createTables() {
             config TEXT NOT NULL,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        );
-
+        )
+    `);
+    
+    db.run(`
         CREATE TABLE IF NOT EXISTS settings (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
-        );
+        )
     `);
 }
 
+function queryAll(sql, params = []) {
+    const stmt = db.prepare(sql);
+    if (params.length > 0) {
+        stmt.bind(params);
+    }
+    const results = [];
+    while (stmt.step()) {
+        results.push(stmt.getAsObject());
+    }
+    stmt.free();
+    return results;
+}
+
+function queryOne(sql, params = []) {
+    const stmt = db.prepare(sql);
+    if (params.length > 0) {
+        stmt.bind(params);
+    }
+    let result = null;
+    if (stmt.step()) {
+        result = stmt.getAsObject();
+    }
+    stmt.free();
+    return result;
+}
+
+function runQuery(sql, params = []) {
+    db.run(sql, params);
+    saveDatabase();
+}
+
 function getCollections() {
-    return db.prepare('SELECT * FROM collections ORDER BY name').all();
+    return queryAll('SELECT * FROM collections ORDER BY name');
 }
 
 function createCollection(name, description = '') {
-    const stmt = db.prepare('INSERT INTO collections (name, description) VALUES (?, ?)');
-    const result = stmt.run(name, description);
-    return { id: result.lastInsertRowid, name, description };
+    runQuery('INSERT INTO collections (name, description) VALUES (?, ?)', [name, description]);
+    const lastId = queryOne('SELECT last_insert_rowid() as id');
+    return { id: lastId.id, name, description };
 }
 
 function updateCollection(id, name, description = '') {
-    const stmt = db.prepare('UPDATE collections SET name = ?, description = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?');
-    stmt.run(name, description, id);
+    runQuery('UPDATE collections SET name = ?, description = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [name, description, id]);
     return { id, name, description };
 }
 
 function deleteCollection(id) {
-    db.prepare('DELETE FROM collections WHERE id = ?').run(id);
+    runQuery('DELETE FROM collections WHERE id = ?', [id]);
     return { success: true };
 }
 
 function getRequests(collectionId) {
     if (collectionId) {
-        return db.prepare('SELECT * FROM requests WHERE collection_id = ? ORDER BY name').all(collectionId);
+        return queryAll('SELECT * FROM requests WHERE collection_id = ? ORDER BY name', [collectionId]);
     }
-    return db.prepare('SELECT * FROM requests ORDER BY updated_at DESC').all();
+    return queryAll('SELECT * FROM requests ORDER BY updated_at DESC');
 }
 
 function saveRequest(request) {
-    const stmt = db.prepare(`
+    runQuery(`
         INSERT INTO requests (collection_id, folder_id, name, method, url, headers, body, body_type, pre_request_script, test_script, auth_type, auth_config)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    const result = stmt.run(
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `, [
         request.collectionId || null,
         request.folderId || null,
         request.name,
@@ -137,19 +198,19 @@ function saveRequest(request) {
         request.testScript || '',
         request.authType || 'none',
         JSON.stringify(request.authConfig || {})
-    );
-    return { id: result.lastInsertRowid, ...request };
+    ]);
+    const lastId = queryOne('SELECT last_insert_rowid() as id');
+    return { id: lastId.id, ...request };
 }
 
 function updateRequest(request) {
-    const stmt = db.prepare(`
+    runQuery(`
         UPDATE requests SET 
             collection_id = ?, folder_id = ?, name = ?, method = ?, url = ?, 
             headers = ?, body = ?, body_type = ?, pre_request_script = ?, test_script = ?,
             auth_type = ?, auth_config = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
-    `);
-    stmt.run(
+    `, [
         request.collectionId || null,
         request.folderId || null,
         request.name,
@@ -163,25 +224,24 @@ function updateRequest(request) {
         request.authType || 'none',
         JSON.stringify(request.authConfig || {}),
         request.id
-    );
+    ]);
     return request;
 }
 
 function deleteRequest(id) {
-    db.prepare('DELETE FROM requests WHERE id = ?').run(id);
+    runQuery('DELETE FROM requests WHERE id = ?', [id]);
     return { success: true };
 }
 
 function getHistory(limit = 100) {
-    return db.prepare('SELECT * FROM history ORDER BY created_at DESC LIMIT ?').all(limit);
+    return queryAll('SELECT * FROM history ORDER BY created_at DESC LIMIT ?', [limit]);
 }
 
 function addHistory(entry) {
-    const stmt = db.prepare(`
+    runQuery(`
         INSERT INTO history (method, url, headers, body, response_status, response_headers, response_body, response_time)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    const result = stmt.run(
+    `, [
         entry.method,
         entry.url,
         JSON.stringify(entry.headers || []),
@@ -190,17 +250,18 @@ function addHistory(entry) {
         JSON.stringify(entry.responseHeaders || {}),
         entry.responseBody || '',
         entry.responseTime || 0
-    );
-    return { id: result.lastInsertRowid, ...entry };
+    ]);
+    const lastId = queryOne('SELECT last_insert_rowid() as id');
+    return { id: lastId.id, ...entry };
 }
 
 function clearHistory() {
-    db.prepare('DELETE FROM history').run();
+    runQuery('DELETE FROM history');
     return { success: true };
 }
 
 function getOauthConfigs() {
-    const rows = db.prepare('SELECT * FROM oauth_configs ORDER BY name').all();
+    const rows = queryAll('SELECT * FROM oauth_configs ORDER BY name');
     return rows.map(row => ({
         ...row,
         config: JSON.parse(row.config)
@@ -209,37 +270,37 @@ function getOauthConfigs() {
 
 function saveOauthConfig(config) {
     if (config.id) {
-        const stmt = db.prepare(`
+        runQuery(`
             UPDATE oauth_configs SET name = ?, provider = ?, config = ?, updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
-        `);
-        stmt.run(config.name, config.provider, JSON.stringify(config.config), config.id);
+        `, [config.name, config.provider, JSON.stringify(config.config), config.id]);
         return config;
     } else {
-        const stmt = db.prepare(`
+        runQuery(`
             INSERT INTO oauth_configs (name, provider, config) VALUES (?, ?, ?)
-        `);
-        const result = stmt.run(config.name, config.provider, JSON.stringify(config.config));
-        return { ...config, id: result.lastInsertRowid };
+        `, [config.name, config.provider, JSON.stringify(config.config)]);
+        const lastId = queryOne('SELECT last_insert_rowid() as id');
+        return { ...config, id: lastId.id };
     }
 }
 
 function deleteOauthConfig(id) {
-    db.prepare('DELETE FROM oauth_configs WHERE id = ?').run(id);
+    runQuery('DELETE FROM oauth_configs WHERE id = ?', [id]);
     return { success: true };
 }
 
 function getSetting(key) {
-    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+    const row = queryOne('SELECT value FROM settings WHERE key = ?', [key]);
     return row ? row.value : null;
 }
 
 function setSetting(key, value) {
-    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, value);
+    runQuery('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [key, value]);
 }
 
 function close() {
     if (db) {
+        saveDatabase();
         db.close();
         db = null;
     }

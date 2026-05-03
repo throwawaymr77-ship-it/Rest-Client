@@ -294,7 +294,7 @@ app.whenReady().then(async () => {
     logger.info('Application starting...');
     
     try {
-        database.initialize();
+        await database.initialize();
         logger.info('Database initialized');
         
         await oauthServer.start(3456);

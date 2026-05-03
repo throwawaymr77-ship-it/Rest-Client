@@ -52,7 +52,7 @@ restclient-desktop/
 ### Technology Stack
 
 - **Framework**: Electron 28.x
-- **Database**: better-sqlite3 (SQLite)
+- **Database**: sql.js (SQLite compiled to WebAssembly)
 - **OAuth Server**: Express.js (built-in)
 - **Logging**: electron-log
 - **Build Tool**: electron-builder
@@ -116,30 +116,44 @@ The application will:
 
 ## Building Executables
 
-### Windows (Executable)
+### Windows
 
 ```bash
-# Build for Windows (unpacked directory)
 npm run build
 ```
 
-The executable will be created at `dist/win-unpacked/RestClient Desktop.exe`
+The executable: `dist/win-unpacked/RestClient Desktop.exe`
 
-To create a portable installation:
-1. Navigate to `dist/win-unpacked/`
-2. Create a shortcut to `RestClient Desktop.exe`
-3. Move the shortcut to your desktop or Start Menu
-
-### Windows (Installer - Optional)
-
-To create an installer, you'll need to install additional tools:
+### Linux
 
 ```bash
-# Install wine for code signing (Linux only)
-sudo apt-get install wine
+npx electron-builder --linux --x64 --dir
+```
 
-# Then update package.json build config and run
-npm run build
+The executable: `dist/linux-unpacked/restclient-desktop`
+
+### Creating Shortcuts
+
+#### Windows
+1. Go to `dist/win-unpacked/`
+2. Right-click `RestClient Desktop.exe`
+3. Select "Create shortcut"
+4. Move shortcut to desktop or Start Menu
+
+#### Linux
+```bash
+# Create desktop entry
+cat > ~/.local/share/applications/restclient.desktop << 'EOF'
+[Desktop Entry]
+Name=RestClient Desktop
+Exec=/path/to/restclient-desktop/dist/linux-unpacked/restclient-desktop
+Type=Application
+EOF
+
+# Or create a launcher script
+echo '#!/bin/bash
+exec /path/to/restclient-desktop/dist/linux-unpacked/restclient-desktop "$@"' > restclient.sh
+chmod +x restclient.sh
 ```
 
 ### Linux
@@ -239,7 +253,7 @@ Endpoint: `http://127.0.0.1:3456/oauth/callback`
 
 ## Troubleshooting
 
-### Native Module Rebuild Required
+### SQLite Module Issues (sql.js)
 
 If you see Node.js version errors:
 
